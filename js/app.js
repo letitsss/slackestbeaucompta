@@ -3,7 +3,7 @@
    Logiciel libre (MIT) créé par S'Lac'K Est Beau — slackestbeau.org
    ================================================================ */
 
-var VERSION_APP = '2.1.0';
+var VERSION_APP = '2.2.0';
 var URL_PROJET = 'https://github.com/letitsss/slackestbeaucompta';
 
 var etat = {
@@ -555,6 +555,12 @@ function recalculerTotalDevis() {
   if ($('#dv-soustotal')) $('#dv-soustotal').textContent = euros(totaux.ht);
   if ($('#dv-tva')) $('#dv-tva').textContent = euros(totaux.tva);
   if ($('#dv-total')) $('#dv-total').textContent = euros(totaux.ttc);
+  if ($('#dv-reste')) $('#dv-reste').textContent = euros(totaux.ttc - nombre($('#dv-acompte').value));
+}
+
+/** Montant restant dû sur une facture après l'acompte versé. */
+function resteAPayer(f) {
+  return Math.round((nombre(f.total) - nombre(f.acompte)) * 100) / 100;
 }
 
 function detailDevis(id) {
@@ -679,7 +685,8 @@ function tableauFactures(liste) {
         '<td>' + fmtDate(f.date) + '</td>' +
         '<td>' + echap(f.clientNom) + '</td>' +
         '<td class="num">' + euros(f.total) + '</td>' +
-        '<td>' + badgeStatut(f.statut) + (f.datePaiement ? ' <span class="texte-doux">le ' + fmtDate(f.datePaiement) + '</span>' : '') + '</td></tr>';
+        '<td>' + badgeStatut(f.statut) + (f.datePaiement ? ' <span class="texte-doux">le ' + fmtDate(f.datePaiement) + '</span>' : '') +
+        (nombre(f.acompte) && f.statut !== 'payée' ? ' <span class="texte-doux">· acompte ' + euros(f.acompte) + '</span>' : '') + '</td></tr>';
     }).join('') + '</tbody></table></div>';
 }
 
@@ -709,6 +716,10 @@ function detailFacture(id) {
     (nombre(f.remise2) ? '<p style="text-align:right;margin-top:4px">Autre remise' + (f.motifRemise2 ? ' (' + echap(f.motifRemise2) + ')' : '') + ' : −' + euros(f.remise2) + '</p>' : '') +
     (nombre(f.totalTVA) ? '<p style="text-align:right;margin-top:4px" class="texte-doux">Total HT : ' + euros(f.totalHT) + ' · TVA : ' + euros(f.totalTVA) + '</p>' : '') +
     '<div class="total-general">Total : ' + euros(f.total) + ' TTC</div>' +
+    (nombre(f.acompte)
+      ? '<p style="text-align:right;margin-top:4px">Acompte versé' + (f.dateAcompte ? ' le ' + fmtDate(f.dateAcompte) : '') + ' : −' + euros(f.acompte) + '</p>' +
+        '<div class="total-general">Reste à payer : ' + euros(resteAPayer(f)) + '</div>'
+      : '') +
     '<div class="barre-actions">' +
     '<button class="btn btn-primaire" onclick="imprimerDocument(\'facture\', \'' + f.id + '\')">🖨️ Imprimer / PDF</button>' +
     (f.statut !== 'payée' ? '<button class="btn" onclick="editerFacture(\'' + f.id + '\')">✏️ Modifier</button>' : '') +
@@ -729,6 +740,7 @@ function editerFacture(id) {
   if (!f) return;
   if (f.statut === 'payée') { toast('Facture déjà payée : elle ne peut plus être modifiée', true); return; }
   var lignes = lignesDe(f);
+  var tresorier = etat.role === 'tresorier';
 
   ouvrirModale(
     '<h3>Modifier la facture n°' + echap(f.numero) + '</h3>' +
@@ -750,9 +762,15 @@ function editerFacture(id) {
     champ('Motif de la remise (affiché sur la facture)', '<input id="dv-motif" value="' + echap(f.motifRemise) + '" placeholder="ex : météo défavorable, annulation partielle">') +
     champ('Autre remise (€)', '<input id="dv-remise2" inputmode="decimal" value="' + echap(nombre(f.remise2) ? f.remise2 : '') + '" placeholder="ex : 50">') +
     champ('Motif de l\'autre remise', '<input id="dv-motif2" value="' + echap(f.motifRemise2) + '" placeholder="ex : geste partenaire">') +
+    (tresorier
+      ? champ('Acompte versé (€)', '<input id="dv-acompte" inputmode="decimal" value="' + echap(nombre(f.acompte) ? f.acompte : '') + '" placeholder="ex : 300">') +
+        champ('Date de versement de l\'acompte', '<input id="dv-dateAcompte" type="date" value="' + echap(f.dateAcompte || aujourdhui()) + '">')
+      : '') +
     '</div>' +
+    (tresorier ? '<p class="texte-doux">L\'acompte apparaît sur la facture avec le reste à payer, et une recette est ajoutée à la compta. Au « Marquer payée », seul le solde sera enregistré.</p>' : '') +
     '<div class="total-general"><span class="texte-doux" style="font-size:14px">Sous-total' + (tvaActive() ? ' HT' : '') + ' : <span id="dv-soustotal">0,00 €</span> · ' +
-    '<span id="dv-tva-wrap"' + (tvaActive() ? '' : ' class="cache"') + '>TVA : <span id="dv-tva">0,00 €</span> · </span></span>Total : <span id="dv-total">0,00 €</span> TTC</div>' +
+    '<span id="dv-tva-wrap"' + (tvaActive() ? '' : ' class="cache"') + '>TVA : <span id="dv-tva">0,00 €</span> · </span></span>Total : <span id="dv-total">0,00 €</span> TTC' +
+    (tresorier ? '<br><span class="texte-doux" style="font-size:14px">Reste à payer : <span id="dv-reste">0,00 €</span></span>' : '') + '</div>' +
     '<div class="barre-actions">' +
     '<button type="submit" class="btn btn-primaire">💾 Enregistrer</button>' +
     '<button type="button" class="btn" onclick="fermerModale()">Annuler</button>' +
@@ -763,6 +781,7 @@ function editerFacture(id) {
   lignes.forEach(function (l) { ajouterLigneDevis(l); });
   $('#dv-remise').addEventListener('input', recalculerTotalDevis);
   $('#dv-remise2').addEventListener('input', recalculerTotalDevis);
+  if (tresorier) $('#dv-acompte').addEventListener('input', recalculerTotalDevis);
   recalculerTotalDevis();
 
   $('#form-devis').addEventListener('submit', async function (e) {
@@ -779,6 +798,16 @@ function editerFacture(id) {
       return;
     }
     var totaux = totauxDocument(lignesSaisies, remise + remise2);
+    var acompte = tresorier ? nombre($('#dv-acompte').value) : nombre(f.acompte);
+    var dateAcompte = tresorier ? $('#dv-dateAcompte').value : f.dateAcompte;
+    if (acompte < 0 || acompte > totaux.ttc) {
+      toast('L\'acompte doit être compris entre 0 et le total de la facture', true);
+      return;
+    }
+    if (acompte && !dateAcompte) {
+      toast('Indique la date de versement de l\'acompte', true);
+      return;
+    }
     var facture = Object.assign({}, f, {
       clientNom: $('#dv-clientNom').value.trim(),
       clientTel: $('#dv-clientTel').value.trim(),
@@ -793,7 +822,9 @@ function editerFacture(id) {
       motifRemise2: $('#dv-motif2').value.trim(),
       totalHT: totaux.ht - totaux.remise,
       totalTVA: totaux.tva,
-      total: totaux.ttc
+      total: totaux.ttc,
+      acompte: acompte || '',
+      dateAcompte: acompte ? dateAcompte : ''
     });
     var res = await action(function () { return Api.saveFacture(facture); }, 'Facture modifiée ✔');
     fermerModale();
@@ -804,7 +835,11 @@ function editerFacture(id) {
 }
 
 async function marquerPayee(id) {
-  if (!confirm('Marquer cette facture comme payée ? Une recette sera ajoutée automatiquement à la compta.')) return;
+  var f = etat.factures.find(function (x) { return x.id === id; });
+  var avecAcompte = f && nombre(f.acompte);
+  if (!confirm('Marquer cette facture comme payée ? ' + (avecAcompte
+    ? 'Une recette du solde (' + euros(resteAPayer(f)) + ', acompte déjà enregistré) sera ajoutée à la compta.'
+    : 'Une recette sera ajoutée automatiquement à la compta.'))) return;
   var res = await action(function () { return Api.marquerPayee(id, aujourdhui()); }, 'Facture payée — recette enregistrée ✔');
   fermerModale();
   majLocale(etat.factures, res.facture);
@@ -865,6 +900,7 @@ var STYLE_DOCUMENT_MODELE = [
   '.doc-total-bande { background:%FONCE%; color:#fff; display:flex; justify-content:flex-end; gap:26px;',
   '  padding:9px 14px; font-size:15px; font-weight:800; margin-top:6px; }',
   '.doc-exoneration { font-style:italic; font-size:11px; margin-top:4px; text-align:right; }',
+  '.doc-acompte { margin-top:8px; }',
   '.doc-pied { display:flex; justify-content:space-between; align-items:flex-start; gap:30px; margin-top:26px; font-size:12px; }',
   '.doc-signature { text-align:center; min-width:220px; }',
   '.doc-ligne-signature { border-bottom:1.5px solid #3d4a55; margin-top:52px; }',
@@ -899,6 +935,7 @@ function imprimerDocument(type, id) {
   var tva = nombre(doc.totalTVA);
   var avecTva = tva > 0;
   var total = nombre(doc.total) || sousTotal - remise - remise2 + tva;
+  var acompte = estFacture ? nombre(doc.acompte) : 0;
   var logo = logoSrc(cfg);
 
   function ligneTotal(libelle, montant) {
@@ -978,6 +1015,11 @@ function imprimerDocument(type, id) {
       : ligneTotal('TVA (0%) :', '0 €')) +
     '<div class="doc-total-bande"><span>TOTAL :</span> <span>' + euros(total) + ' TTC</span></div>' +
     (!avecTva && cfg.mentionTva ? '<p class="doc-exoneration">(' + echap(cfg.mentionTva) + ')</p>' : '') +
+    (acompte
+      ? '<div class="doc-acompte">' +
+        ligneTotal('Acompte versé' + (doc.dateAcompte ? ' le ' + fmtDate(doc.dateAcompte) : '') + ' :', '−' + euros(acompte)) + '</div>' +
+        '<div class="doc-total-bande"><span>RESTE À PAYER :</span> <span>' + euros(total - acompte) + ' TTC</span></div>'
+      : '') +
     '</div>' +
 
     // Pied : conditions + signature (devis) / paiement

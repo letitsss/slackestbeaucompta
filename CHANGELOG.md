@@ -5,6 +5,18 @@ Pour mettre à jour votre installation : téléchargez le dernier kit, remplacez
 puis **Déployer → Gérer les déploiements → ✏️ → Nouvelle version → Déployer**.
 Vos données et vos réglages sont conservés.
 
+## 2.2.0 — 9 décembre 2026 · acomptes sur les factures
+
+- **Acompte versé** sur une facture (trésorier, bouton ✏️ Modifier) : montant
+  et date de versement. Sur la facture imprimée, il apparaît sous le total TTC
+  (« Acompte versé le ... : −300 € »), suivi d'une bande **« RESTE À PAYER »**.
+- L'acompte crée automatiquement une **recette en compta** (référence
+  `ACOMPTE-<n° facture>`), mise à jour ou supprimée si l'acompte change.
+- **Marquer payée** n'enregistre plus que le **solde** quand un acompte a été
+  versé : plus de double comptage.
+- Mise à jour : exécuter `initialiser` ajoute les colonnes `acompte`,
+  `dateAcompte` et `acompteCompta` à l'onglet Factures.
+
 ## 2.1.0 — 2 septembre 2026 · remises d'imprévu et impression soignée
 
 - **Facture modifiable tant qu'elle n'est pas payée** (bouton ✏️ Modifier) :
