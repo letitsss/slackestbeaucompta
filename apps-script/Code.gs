@@ -18,7 +18,7 @@
  */
 
 /** Version du script — visible en ouvrant l'URL /exec (ou /exec?api=1). */
-var VERSION = '2.1.0';
+var VERSION = '2.2.0';
 
 var ONGLETS = {
   CONFIG: 'Config',
@@ -31,7 +31,7 @@ var ONGLETS = {
 
 var COLONNES = {
   Devis: ['id', 'numero', 'date', 'auteur', 'clientNom', 'clientTel', 'clientAdresse', 'clientEmail', 'objet', 'lignes', 'details', 'remise', 'motifRemise', 'remise2', 'motifRemise2', 'total', 'statut', 'conditions', 'factureNumero', 'totalHT', 'totalTVA'],
-  Factures: ['id', 'numero', 'date', 'auteur', 'clientNom', 'clientTel', 'clientAdresse', 'clientEmail', 'objet', 'lignes', 'details', 'remise', 'motifRemise', 'remise2', 'motifRemise2', 'total', 'statut', 'devisNumero', 'datePaiement', 'totalHT', 'totalTVA'],
+  Factures: ['id', 'numero', 'date', 'auteur', 'clientNom', 'clientTel', 'clientAdresse', 'clientEmail', 'objet', 'lignes', 'details', 'remise', 'motifRemise', 'remise2', 'motifRemise2', 'total', 'statut', 'devisNumero', 'datePaiement', 'totalHT', 'totalTVA', 'acompte', 'dateAcompte', 'acompteCompta'],
   NotesFrais: ['id', 'date', 'benevole', 'saisiePar', 'type', 'description', 'categorie', 'depart', 'arrivee', 'km', 'essence', 'peages', 'indemniteKm', 'montant', 'justificatifUrl', 'statut', 'commentaire'],
   Compta: ['id', 'date', 'type', 'categorie', 'libelle', 'montant', 'compte', 'compteDest', 'mode', 'reference', 'pointee', 'auteur'],
   Benevoles: ['nom']
@@ -216,7 +216,7 @@ function traiter(req) {
     case 'saveDevis':     return saveDevis(req.devis, req.prenom);
     case 'deleteDevis':   return deleteDevis(req.id, role);
     case 'convertirDevis':return convertirDevis(req.id, req.prenom);
-    case 'saveFacture':   return saveFacture(req.facture, req.prenom);
+    case 'saveFacture':   return saveFacture(req.facture, req.prenom, role);
     case 'deleteFacture': return supprimerLigne(ONGLETS.FACTURES, req.id);
     case 'marquerPayee':  return marquerPayee(req.id, req.datePaiement);
     case 'saveNote':      return saveNote(req.note, req.justificatifBase64, req.justificatifNom, config, role, req.prenom);
@@ -387,12 +387,60 @@ function convertirDevis(id, prenom) {
 /* Factures                                                            */
 /* ------------------------------------------------------------------ */
 
-function saveFacture(facture, prenom) {
+function saveFacture(facture, prenom, role) {
   if (!facture.id) facture.id = Utilities.getUuid();
   if (!facture.numero) facture.numero = prochainNumero(ONGLETS.FACTURES, 'formatNumeroFacture');
   if (!facture.auteur) facture.auteur = prenom || '';
+
+  var existante = trouver(ONGLETS.FACTURES, facture.id);
+  // Le lien vers la recette d'acompte n'est jamais pris du client
+  facture.acompteCompta = existante ? existante.acompteCompta : '';
+  if (role !== 'tresorier' || (existante && existante.statut === 'payée')) {
+    // Acompte réservé au trésorier (il crée une recette), figé une fois la facture payée
+    facture.acompte = existante ? existante.acompte : '';
+    facture.dateAcompte = existante ? existante.dateAcompte : '';
+  } else {
+    var acompte = Math.round((Number(facture.acompte) || 0) * 100) / 100;
+    if (acompte < 0) return { ok: false, erreur: "L'acompte ne peut pas être négatif" };
+    if (acompte > (Number(facture.total) || 0)) {
+      return { ok: false, erreur: "L'acompte dépasse le total de la facture" };
+    }
+    facture.acompte = acompte || '';
+    facture.dateAcompte = acompte ? (facture.dateAcompte || dateISO(new Date())) : '';
+    synchroniserRecetteAcompte(facture);
+  }
+
   upsert(ONGLETS.FACTURES, facture);
   return { ok: true, facture: facture };
+}
+
+/** Tient à jour la recette de compta liée à l'acompte d'une facture :
+ *  création, mise à jour du montant / de la date, suppression si l'acompte est retiré.
+ *  Les autres champs (compte, mode, pointage) modifiés par le trésorier sont conservés. */
+function synchroniserRecetteAcompte(facture) {
+  var acompte = Number(facture.acompte) || 0;
+  var recette = facture.acompteCompta ? trouver(ONGLETS.COMPTA, facture.acompteCompta) : null;
+
+  if (!acompte) {
+    if (recette) supprimerLigne(ONGLETS.COMPTA, recette.id);
+    facture.acompteCompta = '';
+    return;
+  }
+
+  recette = recette || {
+    id: Utilities.getUuid(),
+    type: 'recette',
+    categorie: 'Prestations',
+    compte: 'Banque',
+    mode: 'Virement',
+    auteur: 'auto'
+  };
+  recette.date = facture.dateAcompte;
+  recette.libelle = 'Acompte facture ' + facture.numero + ' — ' + facture.clientNom;
+  recette.montant = acompte;
+  recette.reference = 'ACOMPTE-' + facture.numero;
+  upsert(ONGLETS.COMPTA, recette);
+  facture.acompteCompta = recette.id;
 }
 
 function marquerPayee(id, datePaiement) {
@@ -404,13 +452,18 @@ function marquerPayee(id, datePaiement) {
   facture.datePaiement = datePaiement || dateISO(new Date());
   upsert(ONGLETS.FACTURES, facture);
 
+  // Si un acompte a déjà été encaissé (et enregistré en compta), seul le solde est ajouté
+  var acompte = Number(facture.acompte) || 0;
+  var solde = Math.round(((Number(facture.total) || 0) - acompte) * 100) / 100;
+  if (solde <= 0) return { ok: true, facture: facture };
+
   upsert(ONGLETS.COMPTA, {
     id: Utilities.getUuid(),
     date: facture.datePaiement,
     type: 'recette',
     categorie: 'Prestations',
-    libelle: 'Facture ' + facture.numero + ' — ' + facture.clientNom,
-    montant: facture.total,
+    libelle: (acompte ? 'Solde facture ' : 'Facture ') + facture.numero + ' — ' + facture.clientNom,
+    montant: solde,
     compte: 'Banque',
     mode: 'Virement',
     reference: facture.numero,
